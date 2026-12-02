@@ -1,0 +1,56 @@
+name: Build plugin
+
+# Builds the VST3 (and AU on macOS) for Windows, macOS and Linux, runs the DSP tests,
+# and attaches the results to the run as downloadable artifacts.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: macOS,   os: macos-latest }
+          - { name: Linux,   os: ubuntu-latest }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxcomposite-dev libxext-dev libxrender-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPPD_BUILD_TESTS=ON
+
+      - name: Build plugin
+        run: cmake --build build --config Release --parallel --target PingPongDelay_VST3 PingPongDelay_Standalone
+
+      - name: Build and run DSP tests
+        run: |
+          cmake --build build --config Release --target engine_test
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Build Audio Unit (macOS)
+        if: runner.os == 'macOS'
+        run: cmake --build build --config Release --parallel --target PingPongDelay_AU
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: PingPongDelay-${{ matrix.name }}
+          path: |
+            build/PingPongDelay_artefacts/Release/VST3
+            build/PingPongDelay_artefacts/Release/AU
+            build/PingPongDelay_artefacts/Release/Standalone
+          if-no-files-found: error
